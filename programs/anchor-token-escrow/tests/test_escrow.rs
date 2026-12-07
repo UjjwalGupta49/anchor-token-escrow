@@ -17,6 +17,7 @@ use {
     },
     anchor_token_escrow::Offer,
     litesvm::LiteSVM,
+    solana_instruction_error::InstructionError,
     solana_keypair::Keypair,
     solana_message::{Message, VersionedMessage},
     solana_signer::Signer,
@@ -27,6 +28,14 @@ use {
 const INITIAL_BALANCE: u64 = 1_000_000_000;
 const A_OFFERED: u64 = 100_000_000;
 const B_WANTED: u64 = 50_000_000;
+
+const ZERO_AMOUNT: u32 = 6000;
+const SAME_MINT: u32 = 6001;
+const TAKER_NOT_ALLOWED: u32 = 6002;
+const CONSTRAINT_HAS_ONE: u32 = 2001;
+const CONSTRAINT_SEEDS: u32 = 2006;
+const ACCOUNT_NOT_INITIALIZED: u32 = 3012;
+const TOKEN_INSUFFICIENT_FUNDS: u32 = 1;
 
 struct Env {
     svm: LiteSVM,
@@ -218,6 +227,16 @@ impl Env {
     }
 }
 
+fn assert_custom_error(result: Result<(), TransactionError>, code: u32) {
+    assert_eq!(
+        result,
+        Err(TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(code)
+        ))
+    );
+}
+
 fn make_offer_moves_tokens_into_vault(token_program: Pubkey) {
     let mut env = Env::new(token_program);
     let offer = env.make_offer(1, None);
@@ -268,6 +287,102 @@ fn refund_returns_tokens_to_maker(token_program: Pubkey) {
     assert!(env.is_closed(&env.ata(&offer, &env.mint_a)));
 }
 
+fn refund_by_non_maker_fails(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let offer = env.make_offer(1, None);
+    let bob = env.bob.insecure_clone();
+    let create_ata = create_associated_token_account_idempotent(
+        &bob.pubkey(),
+        &bob.pubkey(),
+        &env.mint_a,
+        &token_program,
+    );
+    env.send(&[create_ata], &[&bob]).unwrap();
+
+    let ix = env.refund_offer_ix(bob.pubkey(), offer);
+    assert_custom_error(env.send(&[ix], &[&bob]), CONSTRAINT_SEEDS);
+    assert_eq!(env.balance(&env.ata(&offer, &env.mint_a)), A_OFFERED);
+}
+
+fn take_with_too_little_b_fails(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let offer = env.make_offer(1, None);
+    let carol = Keypair::new();
+    env.svm.airdrop(&carol.pubkey(), 10_000_000_000).unwrap();
+    let carol_b = env.ata(&carol.pubkey(), &env.mint_b);
+    let bob = env.bob.insecure_clone();
+    let fund_carol = [
+        create_associated_token_account_idempotent(
+            &bob.pubkey(),
+            &carol.pubkey(),
+            &env.mint_b,
+            &token_program,
+        ),
+        spl_token_2022::instruction::mint_to(
+            &token_program,
+            &env.mint_b,
+            &carol_b,
+            &bob.pubkey(),
+            &[],
+            B_WANTED - 1,
+        )
+        .unwrap(),
+    ];
+    env.send(&fund_carol, &[&bob]).unwrap();
+
+    let ix = env.take_offer_ix(&carol.pubkey(), offer, env.mint_b);
+    assert_custom_error(env.send(&[ix], &[&carol]), TOKEN_INSUFFICIENT_FUNDS);
+    assert_eq!(env.balance(&env.ata(&offer, &env.mint_a)), A_OFFERED);
+}
+
+fn double_take_fails(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let offer = env.make_offer(1, None);
+    let bob = env.bob.insecure_clone();
+    let ix = env.take_offer_ix(&bob.pubkey(), offer, env.mint_b);
+    env.send(std::slice::from_ref(&ix), &[&bob]).unwrap();
+    env.svm.expire_blockhash();
+
+    assert_custom_error(env.send(&[ix], &[&bob]), ACCOUNT_NOT_INITIALIZED);
+}
+
+fn wrong_mint_b_fails(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let offer = env.make_offer(1, None);
+    let bob = env.bob.insecure_clone();
+    let mint_c = env.create_mint(&bob, INITIAL_BALANCE);
+
+    let ix = env.take_offer_ix(&bob.pubkey(), offer, mint_c);
+    assert_custom_error(env.send(&[ix], &[&bob]), CONSTRAINT_HAS_ONE);
+}
+
+fn zero_amounts_fail(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let alice = env.alice.insecure_clone();
+    let zero_a = env.make_offer_ix(1, 0, B_WANTED, env.mint_b, None);
+    assert_custom_error(env.send(&[zero_a], &[&alice]), ZERO_AMOUNT);
+    let zero_b = env.make_offer_ix(2, A_OFFERED, 0, env.mint_b, None);
+    assert_custom_error(env.send(&[zero_b], &[&alice]), ZERO_AMOUNT);
+}
+
+fn same_mint_fails(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let alice = env.alice.insecure_clone();
+    let ix = env.make_offer_ix(1, A_OFFERED, B_WANTED, env.mint_a, None);
+    assert_custom_error(env.send(&[ix], &[&alice]), SAME_MINT);
+}
+
+fn private_offer_rejects_stranger(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let friend = Keypair::new();
+    let offer = env.make_offer(1, Some(friend.pubkey()));
+    let bob = env.bob.insecure_clone();
+
+    let ix = env.take_offer_ix(&bob.pubkey(), offer, env.mint_b);
+    assert_custom_error(env.send(&[ix], &[&bob]), TAKER_NOT_ALLOWED);
+    assert_eq!(env.balance(&env.ata(&offer, &env.mint_a)), A_OFFERED);
+}
+
 macro_rules! for_each_token_program {
     ($($case:ident),* $(,)?) => {
         mod spl_token {
@@ -289,4 +404,11 @@ for_each_token_program!(
     make_offer_moves_tokens_into_vault,
     take_offer_swaps_tokens_and_closes_accounts,
     refund_returns_tokens_to_maker,
+    refund_by_non_maker_fails,
+    take_with_too_little_b_fails,
+    double_take_fails,
+    wrong_mint_b_fails,
+    zero_amounts_fail,
+    same_mint_fails,
+    private_offer_rejects_stranger,
 );
