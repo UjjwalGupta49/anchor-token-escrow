@@ -1,7 +1,7 @@
 [package]
 name = "anchor-token-escrow"
 version = "0.1.0"
-description = "Created with Anchor"
+description = "Two-party token escrow for SPL Token and Token-2022"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -14,14 +14,14 @@ default = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-log-ix-name = []
-idl-build = ["anchor-lang/idl-build"]
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 anchor-debug = []
 custom-heap = []
 custom-panic = []
 
-
 [dependencies]
-anchor-lang = "1.2.2"
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
+anchor-spl = "1.2.2"
 
 [dev-dependencies]
 # Cargo.lock pins LiteSVM's Rust-1.89-compatible dependency graph.
