@@ -31,4 +31,8 @@ pub mod anchor_token_escrow {
     pub fn take_offer(ctx: Context<TakeOffer>) -> Result<()> {
         instructions::take_offer::handle_take_offer(ctx)
     }
+
+    pub fn refund_offer(ctx: Context<RefundOffer>) -> Result<()> {
+        instructions::refund_offer::handle_refund_offer(ctx)
+    }
 }
