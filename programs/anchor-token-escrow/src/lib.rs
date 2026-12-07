@@ -27,4 +27,8 @@ pub mod anchor_token_escrow {
             allowed_taker,
         )
     }
+
+    pub fn take_offer(ctx: Context<TakeOffer>) -> Result<()> {
+        instructions::take_offer::handle_take_offer(ctx)
+    }
 }
