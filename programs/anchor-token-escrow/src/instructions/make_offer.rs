@@ -5,7 +5,7 @@ use anchor_spl::{
 };
 
 use super::transfer_tokens;
-use crate::Offer;
+use crate::{error::EscrowError, Offer};
 
 #[derive(Accounts)]
 #[instruction(id: u64)]
@@ -57,6 +57,14 @@ pub fn handle_make_offer(
     token_b_wanted_amount: u64,
     allowed_taker: Option<Pubkey>,
 ) -> Result<()> {
+    require!(token_a_offered_amount > 0, EscrowError::ZeroAmount);
+    require!(token_b_wanted_amount > 0, EscrowError::ZeroAmount);
+    require_keys_neq!(
+        ctx.accounts.token_mint_a.key(),
+        ctx.accounts.token_mint_b.key(),
+        EscrowError::SameMint
+    );
+
     transfer_tokens(
         &ctx.accounts.maker_token_account_a,
         &ctx.accounts.vault,

@@ -5,7 +5,7 @@ use anchor_spl::{
 };
 
 use super::{release_vault, transfer_tokens};
-use crate::Offer;
+use crate::{error::EscrowError, Offer};
 
 #[derive(Accounts)]
 pub struct TakeOffer<'info> {
@@ -70,6 +70,14 @@ pub struct TakeOffer<'info> {
 }
 
 pub fn handle_take_offer(ctx: Context<TakeOffer>) -> Result<()> {
+    if let Some(allowed) = ctx.accounts.offer.allowed_taker {
+        require_keys_eq!(
+            allowed,
+            ctx.accounts.taker.key(),
+            EscrowError::TakerNotAllowed
+        );
+    }
+
     transfer_tokens(
         &ctx.accounts.taker_token_account_b,
         &ctx.accounts.maker_token_account_b,
