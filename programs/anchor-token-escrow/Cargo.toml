@@ -24,13 +24,14 @@ anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
 anchor-spl = "1.2.2"
 
 [dev-dependencies]
-# Cargo.lock pins LiteSVM's Rust-1.89-compatible dependency graph.
-litesvm = "0.15.0"
-solana-message = "4"
-solana-transaction = "4"
-solana-signer = "3"
+# litesvm 0.16+ pulls in Agave crates that need a newer rustc than the pinned 1.89.0.
+litesvm = "0.15.2"
+solana-instruction-error = "2"
 solana-keypair = "3"
-
+solana-message = "4"
+solana-signer = "3"
+solana-transaction = "4"
+solana-transaction-error = "3"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
