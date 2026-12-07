@@ -123,6 +123,12 @@ impl Env {
             .amount
     }
 
+    fn is_closed(&self, address: &Pubkey) -> bool {
+        self.svm
+            .get_account(address)
+            .is_none_or(|a| a.lamports == 0)
+    }
+
     fn offer_address(maker: &Pubkey, id: u64) -> Pubkey {
         Pubkey::find_program_address(
             &[b"offer", maker.as_ref(), &id.to_le_bytes()],
@@ -171,6 +177,45 @@ impl Env {
         self.send(&[ix], &[&alice]).unwrap();
         Self::offer_address(&alice.pubkey(), id)
     }
+
+    fn take_offer_ix(&self, taker: &Pubkey, offer: Pubkey, mint_b: Pubkey) -> Instruction {
+        let maker = self.alice.pubkey();
+        Instruction::new_with_bytes(
+            anchor_token_escrow::id(),
+            &anchor_token_escrow::instruction::TakeOffer {}.data(),
+            anchor_token_escrow::accounts::TakeOffer {
+                taker: *taker,
+                maker,
+                token_mint_a: self.mint_a,
+                token_mint_b: mint_b,
+                taker_token_account_a: self.ata(taker, &self.mint_a),
+                taker_token_account_b: self.ata(taker, &mint_b),
+                maker_token_account_b: self.ata(&maker, &mint_b),
+                offer,
+                vault: self.ata(&offer, &self.mint_a),
+                associated_token_program: ASSOCIATED_TOKEN_PROGRAM_ID,
+                token_program: self.token_program,
+                system_program: system_program::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    fn refund_offer_ix(&self, maker: Pubkey, offer: Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            anchor_token_escrow::id(),
+            &anchor_token_escrow::instruction::RefundOffer {}.data(),
+            anchor_token_escrow::accounts::RefundOffer {
+                maker,
+                token_mint_a: self.mint_a,
+                maker_token_account_a: self.ata(&maker, &self.mint_a),
+                offer,
+                vault: self.ata(&offer, &self.mint_a),
+                token_program: self.token_program,
+            }
+            .to_account_metas(None),
+        )
+    }
 }
 
 fn make_offer_moves_tokens_into_vault(token_program: Pubkey) {
@@ -192,6 +237,37 @@ fn make_offer_moves_tokens_into_vault(token_program: Pubkey) {
     assert_eq!(state.allowed_taker, None);
 }
 
+fn take_offer_swaps_tokens_and_closes_accounts(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let offer = env.make_offer(1, None);
+    let (maker, taker) = (env.alice.pubkey(), env.bob.pubkey());
+    let ix = env.take_offer_ix(&taker, offer, env.mint_b);
+    let bob = env.bob.insecure_clone();
+    env.send(&[ix], &[&bob]).unwrap();
+
+    assert_eq!(env.balance(&env.ata(&taker, &env.mint_a)), A_OFFERED);
+    assert_eq!(
+        env.balance(&env.ata(&taker, &env.mint_b)),
+        INITIAL_BALANCE - B_WANTED
+    );
+    assert_eq!(env.balance(&env.ata(&maker, &env.mint_b)), B_WANTED);
+    assert!(env.is_closed(&offer));
+    assert!(env.is_closed(&env.ata(&offer, &env.mint_a)));
+}
+
+fn refund_returns_tokens_to_maker(token_program: Pubkey) {
+    let mut env = Env::new(token_program);
+    let offer = env.make_offer(1, None);
+    let maker = env.alice.pubkey();
+    let ix = env.refund_offer_ix(maker, offer);
+    let alice = env.alice.insecure_clone();
+    env.send(&[ix], &[&alice]).unwrap();
+
+    assert_eq!(env.balance(&env.ata(&maker, &env.mint_a)), INITIAL_BALANCE);
+    assert!(env.is_closed(&offer));
+    assert!(env.is_closed(&env.ata(&offer, &env.mint_a)));
+}
+
 macro_rules! for_each_token_program {
     ($($case:ident),* $(,)?) => {
         mod spl_token {
@@ -209,4 +285,8 @@ macro_rules! for_each_token_program {
     };
 }
 
-for_each_token_program!(make_offer_moves_tokens_into_vault,);
+for_each_token_program!(
+    make_offer_moves_tokens_into_vault,
+    take_offer_swaps_tokens_and_closes_accounts,
+    refund_returns_tokens_to_maker,
+);
