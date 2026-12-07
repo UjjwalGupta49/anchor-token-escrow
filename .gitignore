@@ -1,8 +1,11 @@
-.anchor
+.anchor/
 .DS_Store
-target
+target/
 **/*.rs.bk
-node_modules
-test-ledger
+node_modules/
+test-ledger/
 .yarn
 .surfpool
+fixtures/*.so
+*.env
+**/*-keypair.json
